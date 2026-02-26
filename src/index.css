@@ -93,6 +93,39 @@ body {
   line-height: 1.4;
 }
 
+.basemap-select {
+  margin-bottom: 14px;
+}
+
+.basemap-label {
+  display: block;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 6px;
+}
+
+.basemap-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.basemap-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.85rem;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.basemap-option input {
+  accent-color: var(--accent);
+}
+
 .legend {
   display: flex;
   align-items: center;

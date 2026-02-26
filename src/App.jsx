@@ -6,10 +6,11 @@ const GEOJSON_URL = `${import.meta.env.BASE_URL}data/boston_metro_economic_corri
 const BOSTON_CENTER = [-71.06, 42.36]
 const DEFAULT_ZOOM = 10
 
-const darkStyle = {
+// Single style with both basemaps; we toggle visibility instead of setStyle so corridor layers are never removed
+const MAP_STYLE = {
   version: 8,
   sources: {
-    carto: {
+    'basemap-carto': {
       type: 'raster',
       tiles: [
         'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
@@ -19,15 +20,16 @@ const darkStyle = {
       tileSize: 256,
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>',
     },
+    'basemap-osm': {
+      type: 'raster',
+      tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+      tileSize: 256,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+    },
   },
   layers: [
-    {
-      id: 'carto-dark',
-      type: 'raster',
-      source: 'carto',
-      minzoom: 0,
-      maxzoom: 20,
-    },
+    { id: 'basemap-carto', type: 'raster', source: 'basemap-carto', minzoom: 0, maxzoom: 20, layout: { visibility: 'visible' } },
+    { id: 'basemap-osm', type: 'raster', source: 'basemap-osm', minzoom: 0, maxzoom: 19, layout: { visibility: 'none' } },
   ],
 }
 
@@ -35,17 +37,45 @@ export default function App() {
   const mapContainerRef = useRef(null)
   const mapRef = useRef(null)
   const tooltipRef = useRef(null)
+  const geojsonRef = useRef(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [featureCount, setFeatureCount] = useState(0)
   const [tooltip, setTooltip] = useState(null)
+  const [basemap, setBasemap] = useState('carto')
+
+  const addCorridorLayers = (map, geojson) => {
+    if (!map.getSource('corridors')) {
+      map.addSource('corridors', { type: 'geojson', data: geojson })
+    }
+    if (!map.getLayer('corridors-fill')) {
+      map.addLayer({
+        id: 'corridors-fill',
+        type: 'fill',
+        source: 'corridors',
+        paint: { 'fill-color': '#e8a84a', 'fill-opacity': 0.22 },
+      })
+      map.addLayer({
+        id: 'corridors-line',
+        type: 'line',
+        source: 'corridors',
+        paint: { 'line-color': '#e8a84a', 'line-width': 2, 'line-opacity': 0.95 },
+      })
+      map.addLayer({
+        id: 'corridors-outline',
+        type: 'line',
+        source: 'corridors',
+        paint: { 'line-color': '#e8a84a', 'line-width': 1, 'line-opacity': 0.5, 'line-blur': 4 },
+      })
+    }
+  }
 
   useEffect(() => {
     if (!mapContainerRef.current) return
 
     const map = new maplibregl.Map({
       container: mapContainerRef.current,
-      style: darkStyle,
+      style: MAP_STYLE,
       center: BOSTON_CENTER,
       zoom: DEFAULT_ZOOM,
     })
@@ -62,6 +92,7 @@ export default function App() {
         .then((geojson) => {
           const count = geojson?.features?.length ?? 0
           setFeatureCount(count)
+          geojsonRef.current = geojson
 
           if (count === 0) {
             setError('No corridor features in file.')
@@ -69,44 +100,7 @@ export default function App() {
             return
           }
 
-          map.addSource('corridors', {
-            type: 'geojson',
-            data: geojson,
-          })
-
-          // Add layers on top of basemap (no beforeId = append on top)
-          map.addLayer({
-            id: 'corridors-fill',
-            type: 'fill',
-            source: 'corridors',
-            paint: {
-              'fill-color': '#e8a84a',
-              'fill-opacity': 0.22,
-            },
-          })
-
-          map.addLayer({
-            id: 'corridors-line',
-            type: 'line',
-            source: 'corridors',
-            paint: {
-              'line-color': '#e8a84a',
-              'line-width': 2,
-              'line-opacity': 0.95,
-            },
-          })
-
-          map.addLayer({
-            id: 'corridors-outline',
-            type: 'line',
-            source: 'corridors',
-            paint: {
-              'line-color': '#e8a84a',
-              'line-width': 1,
-              'line-opacity': 0.5,
-              'line-blur': 4,
-            },
-          })
+          addCorridorLayers(map, geojson)
 
           const bbox = getBbox(geojson)
           if (bbox) {
@@ -114,6 +108,7 @@ export default function App() {
           }
 
           const onMove = (e) => {
+            if (!map.getLayer('corridors-fill')) return
             const features = map.queryRenderedFeatures(e.point, { layers: ['corridors-fill'] })
             const canvas = map.getCanvas()
             if (features.length > 0) {
@@ -153,8 +148,19 @@ export default function App() {
     return () => {
       map.remove()
       mapRef.current = null
+      geojsonRef.current = null
     }
   }, [])
+
+  // When basemap changes, toggle visibility of the two basemap layers (no setStyle = corridors stay)
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !map.getLayer('basemap-carto')) return
+    const cartoVisible = basemap === 'carto' ? 'visible' : 'none'
+    const osmVisible = basemap === 'osm' ? 'visible' : 'none'
+    map.setLayoutProperty('basemap-carto', 'visibility', cartoVisible)
+    map.setLayoutProperty('basemap-osm', 'visibility', osmVisible)
+  }, [basemap])
 
   return (
     <div className="map-wrap">
@@ -209,6 +215,31 @@ export default function App() {
           <p className="subtitle">
             POI-derived activity clusters (HDBSCAN), excluding residential. Non-street polygons.
           </p>
+          <div className="basemap-select">
+            <span className="basemap-label">Basemap</span>
+            <div className="basemap-options">
+              <label className="basemap-option">
+                <input
+                  type="radio"
+                  name="basemap"
+                  value="carto"
+                  checked={basemap === 'carto'}
+                  onChange={() => setBasemap('carto')}
+                />
+                <span>Carto Dark Matter</span>
+              </label>
+              <label className="basemap-option">
+                <input
+                  type="radio"
+                  name="basemap"
+                  value="osm"
+                  checked={basemap === 'osm'}
+                  onChange={() => setBasemap('osm')}
+                />
+                <span>OpenStreetMap</span>
+              </label>
+            </div>
+          </div>
           <div className="legend">
             <div className="legend-swatch" />
             <span>Economic corridor</span>
