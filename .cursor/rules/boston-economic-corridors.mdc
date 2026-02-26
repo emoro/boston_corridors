@@ -1,0 +1,58 @@
+---
+description: Plan for Boston metro economic corridors — R + HDBSCAN clusters from Foursquare POIs, no streets; polygonize each cluster
+alwaysApply: true
+---
+
+# Boston Metro Economic Corridors in R
+
+## Context
+
+- **POI data**: [data/14460_foursquare_verified.csv](data/14460_foursquare_verified.csv) — pipe-delimited (`|`), columns `id`, `name`, `lon`, `lat`, `pcat`, `cat`, `chks`, `users`, `tips`, `verified`. ~69k rows; 14460 likely = Boston-Cambridge-Newton, MA-NH MSA.
+- **Previous attempt**: [old_R/get_hdbscan_corridors.R](old_R/get_hdbscan_corridors.R) uses Parquet (different path), Boston city boundary, HDBSCAN, then convex hull + buffer per cluster. **Do not use streets** — that approach was tried and does not work.
+- **Goal**: Economic corridors as **polygons**: run HDBSCAN on POIs to get clusters, then turn each cluster into a polygon (no road network).
+
+## Approach: HDBSCAN clusters → polygons
+
+```mermaid
+flowchart LR
+  CSV[Foursquare CSV] --> Load[Load and clip POIs]
+  Load --> NoRes[Drop residential POIs]
+  NoRes --> HDB[HDBSCAN clusters]
+  HDB --> Drop[Drop noise -1]
+  Drop --> Poly[Polygon per cluster]
+  Poly --> Clip[Clip to study area]
+  Clip --> Out[GeoPackage]
+```
+
+1. **Study area** — Boston **metro** extent: OSM `getbb("Boston metropolitan area")` or bbox from POI data. Get boundary polygon from OSM (e.g. `opq` + boundary/administrative) or use bbox as polygon. Use for clipping at the end.
+2. **Load POIs** — Read [data/14460_foursquare_verified.csv](data/14460_foursquare_verified.csv) with `readr::read_delim(..., delim = "|", quote = "\"")`. Build `sf` points from `lon`, `lat` (CRS 4326). Clip to study area, transform to **NAD83 UTM 19N** (`CRS_M <- 26919`) for metric operations.
+3. **Drop residential POIs** — Remove all POIs with `pcat == "Residence"` (and optionally `cat == "Residential"`) so clusters reflect **economic activity only**. Filter before HDBSCAN (e.g. `dplyr::filter(pois, tolower(pcat) != "residence")`).
+4. **HDBSCAN** — Run clustering on point coordinates (e.g. `st_coordinates(pois)`). Use `reticulate` + Python `hdbscan`: `HDBSCAN(min_cluster_size=..., min_samples=..., metric="euclidean")`. Labels `-1` = noise. Attach cluster ID to each POI; drop noise.
+5. **Filter clusters (optional)** — Keep only clusters with at least `min_cluster_pois` POIs (e.g. 250) to avoid tiny fragments.
+6. **Polygonize each cluster** — Per cluster: union of point geometries → small buffer (e.g. 15 m) and dissolve → optional concave hull (e.g. `concaveman::concaveman`) → final buffer (e.g. 50 m) → clip to study area. Reuse logic from [old_R/get_hdbscan_corridors.R](old_R/get_hdbscan_corridors.R) (lines ~127–161).
+7. **Output** — Write polygon `sf` to GeoPackage (e.g. `boston_metro_economic_corridors.gpkg`). Optional: `mapview::mapview(areas)`.
+
+## Key implementation details
+
+- **No streets** — Do not fetch or use OSM roads.
+- **Economic activity only** — Exclude residential POIs: filter out `pcat == "Residence"` (and optionally `cat == "Residential"`) so clusters represent economic corridors, not residential areas.
+- **CRS**: `sf::st_transform(..., 26919)` for all spatial operations (meters). `sf_use_s2(FALSE)` if needed.
+- **CSV path**: Use `data/14460_foursquare_verified.csv`; do **not** use the Parquet path from the old script.
+- **Packages**: `sf`, `dplyr`, `readr`, `osmdata` (boundary/bbox only), `units`, `reticulate` (Python `hdbscan`), optional `concaveman`, `mapview`.
+
+## File structure
+
+- New R script: `R/get_economic_corridors.R` or `get_boston_corridors.R` at project root; paths and parameters at top. Reuse from [old_R/get_hdbscan_corridors.R](old_R/get_hdbscan_corridors.R): CRS, metro boundary/bbox, HDBSCAN call, and polygon-building steps (buffer → concaveman → buffer → clip). Replace Parquet with CSV read and use metro (not city-only) extent.
+
+## Parameter suggestions (tunable)
+
+- **min_cluster_size** (HDBSCAN): e.g. 200L — larger ⇒ fewer, larger clusters.
+- **min_samples** (HDBSCAN): e.g. 30L — larger ⇒ more conservative clustering.
+- **min_cluster_pois**: e.g. 250L — drop clusters with fewer POIs after HDBSCAN.
+- **Inner buffer** (blob from points): 15 m.
+- **Final buffer**: 50 m before clip to study area.
+
+## Optional enhancements
+
+- **Further category filter**: Optionally exclude other non-economic categories (e.g. "Outdoors & Recreation") if desired.
+- **Export cluster attributes**: e.g. POI count, dominant category per polygon in the GeoPackage.
