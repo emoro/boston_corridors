@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import maplibregl from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 
-const GEOJSON_URL = '/data/boston_metro_economic_corridors.geojson'
+const GEOJSON_URL = `${import.meta.env.BASE_URL}data/boston_metro_economic_corridors.geojson`
 const BOSTON_CENTER = [-71.06, 42.36]
 const DEFAULT_ZOOM = 10
 
